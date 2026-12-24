@@ -427,8 +427,9 @@
       let dpr = 1;
       let drawRect = { x: 0, y: 0, w: 300, h: 300 };
       let lastTime = performance.now();
-      let fadeTimer = null;
+      let fadeRaf = null;
       let hudIdleTimer = null;
+      let pausedByLifecycle = false;
 
       // Web Audio Analyser (safe HTTP/HTTPS only; avoids file:// CORS muting)
       let audioCtx = null;
@@ -491,12 +492,24 @@
       // -----------------------------
       bgMusic.volume = 0;
 
+      function cancelFade() {
+        if (fadeRaf !== null) {
+          cancelAnimationFrame(fadeRaf);
+          fadeRaf = null;
+        }
+      }
+
       function wireAudioAnalyser() {
         if (audioWired || window.location.protocol === "file:") return;
         try {
           const AC = window.AudioContext || window.webkitAudioContext;
           if (!AC) return;
-          audioCtx = new AC();
+          // Prefer larger playback buffer to prevent audio underrun crackling on mobile/background tabs.
+          try {
+            audioCtx = new AC({ latencyHint: "playback" });
+          } catch (_) {
+            audioCtx = new AC();
+          }
           const source = audioCtx.createMediaElementSource(bgMusic);
           analyser = audioCtx.createAnalyser();
           analyser.fftSize = 128;
@@ -511,23 +524,65 @@
       }
 
       function fadeVolumeTo(target, durationMs, onDone) {
-        if (fadeTimer) clearInterval(fadeTimer);
+        cancelFade();
         const start = bgMusic.volume;
         const delta = target - start;
-        const steps = Math.max(1, Math.round(durationMs / 40));
-        let i = 0;
-        fadeTimer = setInterval(() => {
-          i++;
-          bgMusic.volume = clamp(start + delta * (i / steps), 0, 1);
-          if (i >= steps) {
-            clearInterval(fadeTimer);
-            fadeTimer = null;
+        const t0 = performance.now();
+        const dur = Math.max(16, durationMs);
+        function step(now) {
+          const k = clamp((now - t0) / dur, 0, 1);
+          const eased = 1 - Math.pow(1 - k, 2);
+          bgMusic.volume = clamp(start + delta * eased, 0, 1);
+          if (k < 1) {
+            fadeRaf = requestAnimationFrame(step);
+          } else {
+            fadeRaf = null;
             if (onDone) onDone();
           }
-        }, 40);
+        }
+        fadeRaf = requestAnimationFrame(step);
       }
 
+      function stopAudioForBackground() {
+        cancelFade();
+        if (!bgMusic.paused) {
+          pausedByLifecycle = true;
+        }
+        try {
+          bgMusic.volume = 0;
+          bgMusic.pause();
+        } catch (_) {}
+        if (audioCtx && audioCtx.state === "running") {
+          audioCtx.suspend().catch(() => {});
+        }
+      }
+
+      function resumeAudioFromBackground() {
+        if (!pausedByLifecycle || !state.started || state.muted || document.hidden) return;
+        pausedByLifecycle = false;
+        if (audioCtx && audioCtx.state === "suspended") {
+          audioCtx.resume().catch(() => {});
+        }
+        bgMusic.volume = 0;
+        const p = bgMusic.play();
+        if (p && typeof p.then === "function") {
+          p.then(() => {
+            if (!state.muted && !document.hidden) fadeVolumeTo(TARGET_VOLUME, 900);
+          }).catch(() => {});
+        } else {
+          fadeVolumeTo(TARGET_VOLUME, 900);
+        }
+      }
+
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) stopAudioForBackground();
+        else resumeAudioFromBackground();
+      });
+      window.addEventListener("pagehide", stopAudioForBackground);
+      window.addEventListener("beforeunload", stopAudioForBackground);
+
       function startMusic() {
+        pausedByLifecycle = false;
         wireAudioAnalyser();
         if (audioCtx && audioCtx.state === "suspended") {
           audioCtx.resume().catch(() => {});
@@ -537,29 +592,35 @@
         if (playPromise && typeof playPromise.then === "function") {
           playPromise
             .then(() => {
-              if (!state.muted) fadeVolumeTo(TARGET_VOLUME, 2200);
+              if (!state.muted && !document.hidden) fadeVolumeTo(TARGET_VOLUME, 2000);
             })
             .catch(() => {});
-        } else if (!state.muted) {
-          fadeVolumeTo(TARGET_VOLUME, 2200);
+        } else if (!state.muted && !document.hidden) {
+          fadeVolumeTo(TARGET_VOLUME, 2000);
         }
       }
 
       function setMuted(muted) {
         state.muted = muted;
+        pausedByLifecycle = false;
         iconSoundOn.classList.toggle("hidden", muted);
         iconSoundOff.classList.toggle("hidden", !muted);
         if (muted) {
-          fadeVolumeTo(0, 320, () => bgMusic.pause());
+          fadeVolumeTo(0, 260, () => {
+            bgMusic.pause();
+            if (audioCtx && audioCtx.state === "running") {
+              audioCtx.suspend().catch(() => {});
+            }
+          });
         } else {
           if (audioCtx && audioCtx.state === "suspended") {
             audioCtx.resume().catch(() => {});
           }
           const p = bgMusic.play();
           if (p && typeof p.then === "function") {
-            p.then(() => fadeVolumeTo(TARGET_VOLUME, 600)).catch(() => {});
+            p.then(() => fadeVolumeTo(TARGET_VOLUME, 550)).catch(() => {});
           } else {
-            fadeVolumeTo(TARGET_VOLUME, 600);
+            fadeVolumeTo(TARGET_VOLUME, 550);
           }
         }
       }
@@ -972,24 +1033,11 @@
       }
 
       // -----------------------------
-      // Screen-Matched Wallpaper Export (1080x1920 PNG, clean, no UI, no watermark)
+      // Crisp 2K QHD Vector-Letter Wallpaper Export (1440x2560 PNG, clean, no UI, no watermark)
       // -----------------------------
       function renderWallpaperCanvas() {
-        // Ensure all letters are stamped even if clicked mid-bloom
-        const remaining = [];
-        for (let i = 0; i < particles.length; i++) {
-          if (!particles[i].stamped) {
-            particles[i].stamped = true;
-            remaining.push(particles[i]);
-          }
-        }
-        if (remaining.length) {
-          state.stampedCount += remaining.length;
-          stampParticles(remaining);
-        }
-
-        const W = 1080;
-        const H = 1920;
+        const W = 1440;
+        const H = 2560;
         const out = document.createElement("canvas");
         out.width = W;
         out.height = H;
@@ -1017,18 +1065,49 @@
         c.fillStyle = aura;
         c.fillRect(0, 0, W, H);
 
-        // Render bouquet matching the live screen exactly (photo depth + crisp mosaic + soft glow veil)
+        // Soft photo depth underlayer
         c.globalAlpha = PHOTO_DEPTH;
         c.drawImage(img, dx, dy, dw, dh);
-        c.globalAlpha = 1;
-        c.drawImage(mosaicCanvas, dx, dy, dw, dh);
+
+        // Draw every HIKMAHAMALIA letter directly at native 2K QHD vector sharpness!
+        const scaleX = dw / imgW;
+        const scaleY = dh / imgH;
+        const baseFont = STEP_X * 1.24 * scaleX;
+        const qhdFonts = [
+          `700 ${(baseFont * 0.85).toFixed(2)}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`,
+          `700 ${(baseFont * 0.98).toFixed(2)}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`,
+          `700 ${(baseFont * 1.12).toFixed(2)}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`
+        ];
+        c.textAlign = "center";
+        c.textBaseline = "middle";
+        for (let b = 0; b < 3; b++) {
+          c.font = qhdFonts[b];
+          for (let i = 0; i < particles.length; i++) {
+            const p = particles[i];
+            if (p.bucket !== b) continue;
+            const px = dx + p.px * scaleX;
+            const py = dy + p.py * scaleY;
+            if (p.bright) {
+              c.globalAlpha = 0.2;
+              c.fillStyle = p.color;
+              c.beginPath();
+              c.arc(px, py, baseFont * 0.74, 0, Math.PI * 2);
+              c.fill();
+            }
+            c.globalAlpha = p.alpha;
+            c.fillStyle = p.color;
+            c.fillText(p.glyph, px, py);
+          }
+        }
+
+        // Subtle luminous glow veil matching live screen
         c.save();
         c.globalCompositeOperation = "lighter";
         c.globalAlpha = 0.1;
         c.drawImage(img, dx, dy, dw, dh);
         c.restore();
 
-        // Keep ambient floating specks cleanly OUTSIDE the bouquet face so petals stay crisp!
+        // Keep ambient floating specks cleanly OUTSIDE the bouquet face
         const rand = mulberry32(991122);
         c.textAlign = "center";
         c.textBaseline = "middle";
@@ -1036,20 +1115,19 @@
         let attempts = 0;
         while (drawn < 42 && attempts < 200) {
           attempts++;
-          const sx = 44 + rand() * (W - 88);
-          const sy = 80 + rand() * (H - 160);
-          // Skip interior bounding box of bouquet flowers & paper wrap
-          if (sx > dx + 26 && sx < dx + dw - 26 && sy > dy + 26 && sy < dy + dh - 26) continue;
+          const sx = 60 + rand() * (W - 120);
+          const sy = 100 + rand() * (H - 200);
+          if (sx > dx + 34 && sx < dx + dw - 34 && sy > dy + 34 && sy < dy + dh - 34) continue;
           const sp = ambient[drawn % ambient.length];
           if (!sp) continue;
           const a = 0.22 + rand() * 0.4;
           c.fillStyle = sp.color;
           if (drawn % 2 === 0) {
             c.globalAlpha = a * 0.72;
-            c.font = `600 ${Math.round(18 + rand() * 12)}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+            c.font = `600 ${Math.round(24 + rand() * 16)}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
             c.fillText(LETTERS[Math.floor(rand() * LETTERS.length)], sx, sy);
           } else {
-            const rad = 2.2 + rand() * 3.2;
+            const rad = 3.0 + rand() * 4.2;
             c.globalAlpha = a * 0.3;
             c.beginPath();
             c.arc(sx, sy, rad * 2.4, 0, Math.PI * 2);
@@ -1078,7 +1156,7 @@
           a.click();
           a.remove();
           setTimeout(() => URL.revokeObjectURL(url), 1000);
-          showToast("Wallpaper 1080×1920 tersimpan");
+          showToast("Wallpaper 2K (1440×2560) tersimpan");
         }, "image/png");
       }
 
