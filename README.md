@@ -1,0 +1,29 @@
+# For You — Buket Bunga Huruf HIKMAH AMALIA
+
+Halaman web interaktif berlatar gelap yang menampilkan buket bunga *thumbelina* tersusun dari ~14.000 huruf kapital acak nama **`HIKMAHAMALIA`**.
+
+## Struktur Folder
+- `index.html` — halaman web utama (mandiri, tanpa library/CDN eksternal).
+- `assets/music.mp3` — lagu instrumental latar (diputar otomatis dengan *fade-in* saat `"ketuk untuk membuka"` diketuk).
+- `assets/source_bouquet.jpg` — foto buket sumber asli.
+- `assets/bouquet_cutout.webp` — potongan buket transparan bersih & tajam hasil preprocessing.
+- `scripts/prepare_bouquet.py` — skrip Python untuk mengulang pemotongan & penajaman foto lalu menanamkannya ke `index.html`.
+
+## Fitur
+- Pembuka **"ketuk untuk membuka"** dengan musik latar *fade-in* & *loop*.
+- **Cahaya bernapas mengikuti irama lagu** (*Audio-Reactive Glow* saat dijalankan via HTTP/HTTPS; *fallback* napas lembut otomatis di protokol `file://`).
+- **Suasana aura otomatis sesuai jam lokal** (Pagi/Siang: *Champagne Gold*, Sore: *Sunset Peach*, Malam: *Midnight Lavender*).
+- **Kelopak/huruf jatuh sangat pelan** dari bagian atas buket.
+- **Jejak huruf berkilau** sesuai warna kelopak saat diusap atau diketuk.
+- **Zoom & geser halus** (*pinch-to-zoom* di HP, *scroll*/*double-click* di laptop) + ***gyroscope parallax*** di HP.
+- **Ikon kontrol otomatis memudar** setelah 3,2 detik layar didiamkan (musik, ulangi mekar, simpan wallpaper HP `1080×1920` PNG polos).
+
+## Cara Menjalankan
+1. **Lokal cepat:** klik dua kali `index.html` di browser (atau jalankan server lokal `py -m http.server 8000` lalu buka `http://localhost:8000` agar fitur *audio-reactive glow* aktif penuh).
+2. **Ganti musik:** timpa file `assets/music.mp3` dengan file MP3 pilihanmu.
+3. **Proses ulang foto buket:** jalankan:
+   ```powershell
+   py scripts/prepare_bouquet.py --embed
+   ```
+
+> **Catatan:** Karena `assets/music.mp3` adalah file audio berhak cipta, sebaiknya halaman web ini hanya dibagikan secara pribadi.
