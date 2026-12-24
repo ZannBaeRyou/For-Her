@@ -16,6 +16,7 @@ Halaman web interaktif berlatar gelap yang menampilkan buket bunga *thumbelina* 
 - **Kelopak/huruf jatuh sangat pelan** dari bagian atas buket.
 - **Jejak huruf berkilau** sesuai warna kelopak saat diusap atau diketuk.
 - **Zoom & geser halus** (*pinch-to-zoom* di HP, *scroll*/*double-click* di laptop).
+- **Optimasi otomatis 3 kelas HP** (*entry-level*, *mid-range*, *flagship*) dengan *stamp queue* berbudget waktu, *cache* aura/bayangan, serta *auto-fallback* FPS untuk Safari iOS.
 - **Ikon kontrol otomatis memudar** setelah 3,2 detik layar didiamkan (musik, ulangi mekar, simpan wallpaper 2K: pilihan **HP `1440×2560`** atau **Desktop `2560×1440`** PNG polos).
 
 ## Cara Menjalankan

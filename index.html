@@ -390,10 +390,77 @@
       const TARGET_VOLUME = 0.82;
       const HUD_IDLE_MS = 3200;
 
-      const isNarrow = window.innerWidth < 640;
-      const STEP_X = isNarrow ? 3.05 : 2.85;
-      const STEP_Y = isNarrow ? 3.25 : 3.05;
-      const MOSAIC_SCALE = isNarrow ? 2.2 : 2.6;
+      // 3-tier adaptive performance profiles (auto-selected per device, zero UI clutter)
+      const TIERS = {
+        entry: {
+          name: "entry",
+          stepX: 3.85,
+          stepY: 4.05,
+          mosaicScale: 1.6,
+          maxDpr: 1.25,
+          stampPerFrame: 70,
+          stampBudgetMs: 4.0,
+          maxFlying: 140,
+          ambientCount: 14,
+          maxTrail: 70,
+          maxFalling: 3,
+          showShadow: false
+        },
+        mid: {
+          name: "mid",
+          stepX: 3.25,
+          stepY: 3.45,
+          mosaicScale: 2.0,
+          maxDpr: 1.5,
+          stampPerFrame: 140,
+          stampBudgetMs: 5.0,
+          maxFlying: 260,
+          ambientCount: 24,
+          maxTrail: 110,
+          maxFalling: 5,
+          showShadow: true
+        },
+        flagship: {
+          name: "flagship",
+          stepX: 2.85,
+          stepY: 3.05,
+          mosaicScale: 2.6,
+          maxDpr: 2.0,
+          stampPerFrame: 280,
+          stampBudgetMs: 6.5,
+          maxFlying: 1400,
+          ambientCount: 36,
+          maxTrail: 180,
+          maxFalling: 8,
+          showShadow: true
+        }
+      };
+
+      function detectInitialTier() {
+        const isTouchSmall =
+          window.innerWidth < 640 ||
+          window.innerHeight < 640 ||
+          (window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+        const mem = typeof navigator.deviceMemory === "number" ? navigator.deviceMemory : null;
+        const cores = typeof navigator.hardwareConcurrency === "number" ? navigator.hardwareConcurrency : 4;
+
+        if (!isTouchSmall && window.innerWidth >= 900) {
+          return mem !== null && mem <= 4 ? "mid" : "flagship";
+        }
+        if (mem !== null) {
+          if (mem <= 3 || cores <= 4) return "entry";
+          if (mem <= 6) return "mid";
+          return "flagship";
+        }
+        // Safari iOS hides deviceMemory: start safely at mid, with live FPS safety valve below.
+        return "mid";
+      }
+
+      let activeTierKey = detectInitialTier();
+      let tier = TIERS[activeTierKey];
+      const STEP_X = tier.stepX;
+      const STEP_Y = tier.stepY;
+      const MOSAIC_SCALE = tier.mosaicScale;
 
       // Harmonious Blush Pastel time-of-day atmospheric palettes
       const MOODS = {
@@ -498,11 +565,15 @@
       let imgW = 1;
       let imgH = 1;
       let particles = [];
+      let stampQueue = [];
       let ambient = [];
       let petalSources = [];
       let falling = [];
       let trail = [];
       let glows = [];
+      let perfSamples = 0;
+      let perfDtSum = 0;
+      let perfChecked = false;
       let viewW = 600;
       let viewH = 600;
       let dpr = 1;
@@ -522,7 +593,70 @@
       const pctx = photoCanvas.getContext("2d");
       const mosaicCanvas = document.createElement("canvas");
       const mctx = mosaicCanvas.getContext("2d");
+      const auraCache = {};
+      const shadowCache = {};
       let fontBuckets = ["", "", ""];
+
+      function getAuraCanvas(moodKey) {
+        if (auraCache[moodKey]) return auraCache[moodKey];
+        const m = MOODS[moodKey];
+        const size = 512;
+        const c = document.createElement("canvas");
+        c.width = size;
+        c.height = size;
+        const g = c.getContext("2d");
+        const grad = g.createRadialGradient(size * 0.5, size * 0.5, size * 0.04, size * 0.5, size * 0.5, size * 0.5);
+        grad.addColorStop(0, `rgba(${m.inner[0]},${m.inner[1]},${m.inner[2]},0.8)`);
+        grad.addColorStop(0.52, `rgba(${m.outer[0]},${m.outer[1]},${m.outer[2]},${m.baseAlpha})`);
+        grad.addColorStop(1, "rgba(0,0,0,0)");
+        g.fillStyle = grad;
+        g.fillRect(0, 0, size, size);
+        auraCache[moodKey] = c;
+        return c;
+      }
+
+      function getShadowCanvas(moodKey) {
+        if (shadowCache[moodKey]) return shadowCache[moodKey];
+        const m = MOODS[moodKey];
+        const w = 256;
+        const h = 96;
+        const c = document.createElement("canvas");
+        c.width = w;
+        c.height = h;
+        const g = c.getContext("2d");
+        const grad = g.createRadialGradient(w * 0.5, h * 0.5, 4, w * 0.5, h * 0.5, w * 0.48);
+        grad.addColorStop(0, `rgba(${m.shadow[0]},${m.shadow[1]},${m.shadow[2]},0.24)`);
+        grad.addColorStop(1, "rgba(0,0,0,0)");
+        g.fillStyle = grad;
+        g.beginPath();
+        g.ellipse(w * 0.5, h * 0.5, w * 0.48, h * 0.44, 0, 0, Math.PI * 2);
+        g.fill();
+        shadowCache[moodKey] = c;
+        return c;
+      }
+
+      function maybeDowngradeTier(dt) {
+        if (perfChecked || !state.started || activeTierKey === "entry") return;
+        perfSamples++;
+        perfDtSum += dt;
+        if (perfSamples >= 24) {
+          const avgDt = perfDtSum / perfSamples;
+          if (avgDt > 0.028) {
+            // Silently step down one tier for buttery smoothness on slower phones
+            activeTierKey = activeTierKey === "flagship" ? "mid" : "entry";
+            tier = TIERS[activeTierKey];
+            if (ambient.length > tier.ambientCount) ambient.length = tier.ambientCount;
+            if (trail.length > tier.maxTrail) trail.splice(0, trail.length - tier.maxTrail);
+            if (falling.length > tier.maxFalling) falling.splice(0, falling.length - tier.maxFalling);
+            resize();
+            perfSamples = 0;
+            perfDtSum = 0;
+            if (activeTierKey === "entry") perfChecked = true;
+          } else {
+            perfChecked = true;
+          }
+        }
+      }
 
       function clamp(v, a, b) {
         return v < a ? a : v > b ? b : v;
@@ -807,7 +941,11 @@
           `700 ${(base * 0.98).toFixed(2)}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`,
           `700 ${(base * 1.12).toFixed(2)}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`
         ];
-        for (let i = 0; i < particles.length; i++) particles[i].stamped = false;
+        for (let i = 0; i < particles.length; i++) {
+          particles[i].stamped = false;
+          particles[i].queued = false;
+        }
+        stampQueue = [];
         state.stampedCount = 0;
       }
 
@@ -920,7 +1058,8 @@
               swirl: (rand() - 0.5) * 0.24,
               glyph: LETTERS[Math.floor(rand() * LETTERS.length)],
               bucket,
-              stamped: false
+              stamped: false,
+              queued: false
             });
 
             if (!isWrap && lum > 95 && lum < 215) {
@@ -963,7 +1102,8 @@
                 swirl: (rand() - 0.5) * 0.18,
                 glyph: LETTERS[Math.floor(rand() * LETTERS.length)],
                 bucket: 0,
-                stamped: false
+                stamped: false,
+                queued: false
               });
             }
           }
@@ -982,7 +1122,7 @@
         ];
         const usePal = palette.length > 10 ? palette : fallbackPal;
         ambient = [];
-        for (let i = 0; i < 36; i++) {
+        for (let i = 0; i < tier.ambientCount; i++) {
           const c = usePal[Math.floor(rand() * usePal.length)];
           ambient.push({
             x: rand(),
@@ -1061,7 +1201,7 @@
             b: rgb[2]
           });
         }
-        if (trail.length > 180) trail.splice(0, trail.length - 180);
+        if (trail.length > tier.maxTrail) trail.splice(0, trail.length - tier.maxTrail);
       }
 
       function spawnFallingPetal() {
@@ -1087,7 +1227,7 @@
           age: 0,
           life: 6.5 + Math.random() * 3.0
         });
-        if (falling.length > 8) falling.shift();
+        if (falling.length > tier.maxFalling) falling.shift();
       }
 
       // -----------------------------
@@ -1243,7 +1383,7 @@
       function resize() {
         viewW = Math.max(240, window.innerWidth);
         viewH = Math.max(240, window.innerHeight);
-        dpr = Math.min(window.devicePixelRatio || 1, viewW < 640 ? 1.75 : 2);
+        dpr = Math.min(window.devicePixelRatio || 1, tier.maxDpr);
         canvas.width = Math.round(viewW * dpr);
         canvas.height = Math.round(viewH * dpr);
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1329,21 +1469,17 @@
         if (imgLoaded && state.started) {
           const beat = state.beatEnergy;
           const bloomFade = easeOutCubic(clamp(state.progress * 1.2, 0, 1));
-          const gx = drawRect.x + drawRect.w * 0.5;
-          const gy = drawRect.y + drawRect.h * 0.44;
-          const gr = Math.max(drawRect.w, drawRect.h) * (0.76 + beat * 0.14);
-          const aura = ctx.createRadialGradient(gx, gy, gr * 0.05, gx, gy, gr);
-          aura.addColorStop(
-            0,
-            `rgba(${Math.round(state.moodInner[0])},${Math.round(state.moodInner[1])},${Math.round(state.moodInner[2])},${(0.72 + beat * 0.12) * bloomFade})`
+          const auraImg = getAuraCanvas(state.moodKey);
+          const auraSize = Math.max(drawRect.w, drawRect.h) * (1.52 + beat * 0.14);
+          ctx.globalAlpha = bloomFade * (0.9 + beat * 0.1);
+          ctx.drawImage(
+            auraImg,
+            drawRect.x + drawRect.w * 0.5 - auraSize * 0.5,
+            drawRect.y + drawRect.h * 0.44 - auraSize * 0.5,
+            auraSize,
+            auraSize
           );
-          aura.addColorStop(
-            0.52,
-            `rgba(${Math.round(state.moodOuter[0])},${Math.round(state.moodOuter[1])},${Math.round(state.moodOuter[2])},${(state.moodAlpha + beat * 0.08) * bloomFade})`
-          );
-          aura.addColorStop(1, "rgba(0,0,0,0)");
-          ctx.fillStyle = aura;
-          ctx.fillRect(0, 0, viewW, viewH);
+          ctx.globalAlpha = 1;
         }
 
         ctx.save();
@@ -1353,24 +1489,25 @@
 
         if (imgLoaded && state.started) {
           const tGlobal = state.progress;
-          const sr = Math.round(state.moodShadow[0]);
-          const sg = Math.round(state.moodShadow[1]);
-          const sb = Math.round(state.moodShadow[2]);
+          maybeDowngradeTier(dt);
 
-          // Grounded soft shadow beneath white pleated wrapping paper
-          const shAlpha = 0.2 * easeOutCubic(clamp(tGlobal * 1.4, 0, 1));
-          const sx = drawRect.x + drawRect.w * 0.5;
-          const sy = drawRect.y + drawRect.h * 0.98;
-          const sh = ctx.createRadialGradient(sx, sy, 4, sx, sy, drawRect.w * 0.34);
-          sh.addColorStop(0, `rgba(${sr},${sg},${sb},${shAlpha})`);
-          sh.addColorStop(1, "rgba(0,0,0,0)");
-          ctx.fillStyle = sh;
-          ctx.beginPath();
-          ctx.ellipse(sx, sy, drawRect.w * 0.34, drawRect.h * 0.045, 0, 0, Math.PI * 2);
-          ctx.fill();
+          // Pre-baked grounded soft oval shadow (zero per-frame gradient or shadowBlur!)
+          if (tier.showShadow) {
+            const shImg = getShadowCanvas(state.moodKey);
+            const shW = drawRect.w * 0.68;
+            const shH = drawRect.h * 0.11;
+            ctx.globalAlpha = easeOutCubic(clamp(tGlobal * 1.4, 0, 1));
+            ctx.drawImage(
+              shImg,
+              drawRect.x + drawRect.w * 0.5 - shW * 0.5,
+              drawRect.y + drawRect.h * 0.98 - shH * 0.5,
+              shW,
+              shH
+            );
+            ctx.globalAlpha = 1;
+          }
 
           if (!state.bloomComplete) {
-            const newlyLanded = [];
             const flying = [];
             for (let i = 0; i < particles.length; i++) {
               const p = particles[i];
@@ -1378,14 +1515,29 @@
               const localRaw = (tGlobal - p.delay) / p.dur;
               if (localRaw <= 0) continue;
               if (localRaw >= 1) {
-                p.stamped = true;
-                state.stampedCount++;
-                newlyLanded.push(p);
+                if (!p.queued) {
+                  p.queued = true;
+                  stampQueue.push(p);
+                }
               } else {
                 flying.push(p);
               }
             }
-            if (newlyLanded.length) stampParticles(newlyLanded);
+
+            // Drain stamp queue with frame count + millisecond budget to prevent bloom stutter spikes!
+            if (stampQueue.length > 0) {
+              const batch = [];
+              const tStampStart = performance.now();
+              const maxCount = Math.min(stampQueue.length, tier.stampPerFrame);
+              for (let i = 0; i < maxCount; i++) {
+                const p = stampQueue.shift();
+                p.stamped = true;
+                state.stampedCount++;
+                batch.push(p);
+                if (i >= 18 && performance.now() - tStampStart > tier.stampBudgetMs) break;
+              }
+              if (batch.length) stampParticles(batch);
+            }
 
             if (tGlobal > 0.3) {
               ctx.globalAlpha = easeOutCubic(clamp((tGlobal - 0.3) / 0.65, 0, 1)) * PHOTO_DEPTH;
@@ -1394,8 +1546,10 @@
             }
             ctx.drawImage(mosaicCanvas, drawRect.x, drawRect.y, drawRect.w, drawRect.h);
 
+            // Stride evenly when many particles fly at once so entry/mid phones stay silky 60 FPS!
             const spSize = Math.max(2.1, drawRect.w * 0.0062);
-            for (let i = 0; i < flying.length; i++) {
+            const stride = flying.length > tier.maxFlying ? Math.ceil(flying.length / tier.maxFlying) : 1;
+            for (let i = 0; i < flying.length; i += stride) {
               const p = flying[i];
               const local = (tGlobal - p.delay) / p.dur;
               const ease = easeOutCubic(local);
@@ -1412,7 +1566,7 @@
             }
             ctx.globalAlpha = 1;
 
-            if (tGlobal >= 1 && state.stampedCount >= particles.length) {
+            if (tGlobal >= 1 && stampQueue.length === 0 && state.stampedCount >= particles.length) {
               state.bloomComplete = true;
               wakeHud();
             }
@@ -1423,13 +1577,8 @@
             ctx.save();
             ctx.translate(cx, cy);
             ctx.rotate(swayAngle);
-            ctx.shadowColor = `rgba(${sr},${sg},${sb},0.2)`;
-            ctx.shadowBlur = 18;
-            ctx.shadowOffsetY = 6;
             ctx.globalAlpha = PHOTO_DEPTH;
             ctx.drawImage(photoCanvas, -drawRect.w * 0.5, -drawRect.h * 0.96, drawRect.w, drawRect.h);
-            ctx.shadowBlur = 0;
-            ctx.shadowOffsetY = 0;
             ctx.globalAlpha = 1;
             ctx.drawImage(mosaicCanvas, -drawRect.w * 0.5, -drawRect.h * 0.96, drawRect.w, drawRect.h);
             ctx.restore();
