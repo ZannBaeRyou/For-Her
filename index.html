@@ -222,6 +222,69 @@
       display: none !important;
     }
 
+    /* Compact Download Size Popover */
+    .dl-wrap {
+      position: relative;
+      display: inline-flex;
+    }
+
+    #dl-menu {
+      position: absolute;
+      right: 0;
+      bottom: calc(100% + 10px);
+      min-width: 196px;
+      padding: 6px;
+      border-radius: 14px;
+      background: rgba(255, 250, 252, 0.88);
+      border: 1px solid rgba(148, 82, 102, 0.2);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      box-shadow: 0 10px 28px rgba(115, 68, 82, 0.16);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      opacity: 0;
+      transform: translateY(6px) scale(0.97);
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+
+    #dl-menu.is-open {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+      pointer-events: auto;
+    }
+
+    .dl-option {
+      width: 100%;
+      border: 0;
+      background: transparent;
+      color: #5b2e3d;
+      padding: 8px 10px;
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.18s ease, color 0.18s ease;
+    }
+
+    .dl-option:hover {
+      background: rgba(207, 111, 141, 0.14);
+      color: #421f2b;
+    }
+
+    .dl-option span.dl-dim {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      font-weight: 400;
+      color: rgba(109, 60, 76, 0.65);
+    }
+
     /* Subtle Toast */
     #toast {
       position: absolute;
@@ -288,13 +351,25 @@
         </svg>
       </button>
 
-      <button id="btn-download" type="button" class="util-btn" title="Simpan wallpaper" aria-label="Simpan wallpaper">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-          <polyline points="7 10 12 15 17 10"></polyline>
-          <line x1="12" y1="15" x2="12" y2="3"></line>
-        </svg>
-      </button>
+      <div class="dl-wrap">
+        <div id="dl-menu" role="menu" aria-label="Pilih ukuran wallpaper">
+          <button type="button" class="dl-option" data-format="mobile" role="menuitem">
+            <span>Wallpaper HP</span>
+            <span class="dl-dim">1440×2560</span>
+          </button>
+          <button type="button" class="dl-option" data-format="desktop" role="menuitem">
+            <span>Wallpaper Desktop</span>
+            <span class="dl-dim">2560×1440</span>
+          </button>
+        </div>
+        <button id="btn-download" type="button" class="util-btn" title="Simpan wallpaper" aria-label="Simpan wallpaper" aria-haspopup="menu" aria-expanded="false">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+        </button>
+      </div>
     </div>
 
     <div id="toast" role="status" aria-live="polite"></div>
@@ -365,6 +440,8 @@
       const iconSoundOff = document.getElementById("icon-sound-off");
       const btnReplay = document.getElementById("btn-replay");
       const btnDownload = document.getElementById("btn-download");
+      const dlMenu = document.getElementById("dl-menu");
+      const dlOptions = Array.from(document.querySelectorAll(".dl-option"));
       const toast = document.getElementById("toast");
 
       const initMood = MOODS[getCurrentMoodKey()];
@@ -410,6 +487,7 @@
         pinchStartPanX: 0,
         pinchStartPanY: 0,
         hudHovered: false,
+        dlMenuOpen: false,
         stampedCount: 0
       };
 
@@ -664,14 +742,27 @@
       // -----------------------------
       // Auto-Hide HUD
       // -----------------------------
+      function setDlMenuOpen(open) {
+        state.dlMenuOpen = open;
+        dlMenu.classList.toggle("is-open", open);
+        btnDownload.setAttribute("aria-expanded", open ? "true" : "false");
+        if (open) {
+          clearTimeout(hudIdleTimer);
+          hudControls.classList.remove("hud-hidden", "hud-idle");
+          hudControls.classList.add("hud-active");
+        } else {
+          wakeHud();
+        }
+      }
+
       function wakeHud() {
         if (!state.bloomComplete) return;
         hudControls.classList.remove("hud-hidden", "hud-idle");
         hudControls.classList.add("hud-active");
         clearTimeout(hudIdleTimer);
-        if (!state.hudHovered) {
+        if (!state.hudHovered && !state.dlMenuOpen) {
           hudIdleTimer = setTimeout(() => {
-            if (!state.bloomComplete || state.hudHovered) return;
+            if (!state.bloomComplete || state.hudHovered || state.dlMenuOpen) return;
             hudControls.classList.remove("hud-active");
             hudControls.classList.add("hud-idle");
           }, HUD_IDLE_MS);
@@ -679,6 +770,7 @@
       }
 
       function hideHud() {
+        setDlMenuOpen(false);
         clearTimeout(hudIdleTimer);
         hudControls.classList.remove("hud-active", "hud-idle");
         hudControls.classList.add("hud-hidden");
@@ -1019,11 +1111,12 @@
       }
 
       // -----------------------------
-      // Crisp 2K QHD Vector-Letter Wallpaper Export (1440x2560 PNG, Blush Pastel)
+      // Crisp 2K QHD Vector-Letter Wallpaper Export (Mobile 1440x2560 & Desktop 2560x1440)
       // -----------------------------
-      function renderWallpaperCanvas() {
-        const W = 1440;
-        const H = 2560;
+      function renderWallpaperCanvas(format) {
+        const isDesktop = format === "desktop";
+        const W = isDesktop ? 2560 : 1440;
+        const H = isDesktop ? 1440 : 2560;
         const out = document.createElement("canvas");
         out.width = W;
         out.height = H;
@@ -1034,14 +1127,21 @@
         c.fillRect(0, 0, W, H);
 
         const aspect = imgW / imgH;
-        const dw = W * 0.9;
-        const dh = dw / aspect;
+        let dw;
+        let dh;
+        if (isDesktop) {
+          dh = H * 0.84;
+          dw = dh * aspect;
+        } else {
+          dw = W * 0.9;
+          dh = dw / aspect;
+        }
         const dx = (W - dw) * 0.5;
-        const dy = H * 0.55 - dh * 0.5;
+        const dy = (isDesktop ? H * 0.51 : H * 0.55) - dh * 0.5;
 
         const gx = dx + dw * 0.5;
         const gy = dy + dh * 0.44;
-        const gr = Math.max(dw, dh) * 0.92;
+        const gr = isDesktop ? H * 0.88 : Math.max(dw, dh) * 0.92;
         const aura = c.createRadialGradient(gx, gy, gr * 0.05, gx, gy, gr);
         aura.addColorStop(0, `rgba(${mood.inner[0]},${mood.inner[1]},${mood.inner[2]},0.78)`);
         aura.addColorStop(0.52, `rgba(${mood.outer[0]},${mood.outer[1]},${mood.outer[2]},0.3)`);
@@ -1061,8 +1161,8 @@
         // Soft pre-saturated photo depth layer with gentle shadow
         c.save();
         c.shadowColor = `rgba(${mood.shadow[0]},${mood.shadow[1]},${mood.shadow[2]},0.2)`;
-        c.shadowBlur = 42;
-        c.shadowOffsetY = 14;
+        c.shadowBlur = isDesktop ? 36 : 42;
+        c.shadowOffsetY = isDesktop ? 12 : 14;
         c.globalAlpha = PHOTO_DEPTH;
         c.drawImage(photoCanvas, dx, dy, dw, dh);
         c.restore();
@@ -1090,22 +1190,23 @@
         }
 
         // Delicate muted ambient letters & dots outside bouquet face
-        const rand = mulberry32(991122);
+        const rand = mulberry32(isDesktop ? 554433 : 991122);
+        const targetCount = isDesktop ? 54 : 42;
         let drawn = 0;
         let attempts = 0;
-        while (drawn < 42 && attempts < 200) {
+        while (drawn < targetCount && attempts < 280) {
           attempts++;
           const sx = 60 + rand() * (W - 120);
-          const sy = 100 + rand() * (H - 200);
-          if (sx > dx + 34 && sx < dx + dw - 34 && sy > dy + 34 && sy < dy + dh - 34) continue;
+          const sy = 80 + rand() * (H - 160);
+          if (sx > dx + 30 && sx < dx + dw - 30 && sy > dy + 30 && sy < dy + dh - 30) continue;
           const a = 0.28 + rand() * 0.34;
           c.fillStyle = `rgb(${mood.dust[0]},${mood.dust[1]},${mood.dust[2]})`;
           if (drawn % 2 === 0) {
             c.globalAlpha = a;
-            c.font = `600 ${Math.round(24 + rand() * 16)}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+            c.font = `600 ${Math.round((isDesktop ? 22 : 24) + rand() * 14)}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
             c.fillText(LETTERS[Math.floor(rand() * LETTERS.length)], sx, sy);
           } else {
-            const rad = 3.0 + rand() * 4.0;
+            const rad = (isDesktop ? 2.8 : 3.0) + rand() * 3.8;
             c.globalAlpha = a * 0.72;
             c.beginPath();
             c.arc(sx, sy, rad, 0, Math.PI * 2);
@@ -1117,20 +1218,21 @@
         return out;
       }
 
-      function downloadWallpaper() {
+      function downloadWallpaper(format) {
         if (!imgLoaded) return;
-        const out = renderWallpaperCanvas();
+        const isDesktop = format === "desktop";
+        const out = renderWallpaperCanvas(format);
         out.toBlob((blob) => {
           if (!blob) return;
           const url = URL.createObjectURL(blob);
           const a = document.createElement("a");
           a.href = url;
-          a.download = "hikmah-amalia-bouquet.png";
+          a.download = isDesktop ? "hikmah-amalia-desktop.png" : "hikmah-amalia-mobile.png";
           document.body.appendChild(a);
           a.click();
           a.remove();
           setTimeout(() => URL.revokeObjectURL(url), 1000);
-          showToast("Wallpaper 2K (1440×2560) tersimpan");
+          showToast(isDesktop ? "Wallpaper Desktop (2560×1440) tersimpan" : "Wallpaper HP (1440×2560) tersimpan");
         }, "image/png");
       }
 
@@ -1494,8 +1596,20 @@
       });
       btnDownload.addEventListener("click", (e) => {
         e.stopPropagation();
-        downloadWallpaper();
-        wakeHud();
+        setDlMenuOpen(!state.dlMenuOpen);
+      });
+      dlOptions.forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const fmt = btn.dataset.format;
+          setDlMenuOpen(false);
+          downloadWallpaper(fmt);
+        });
+      });
+      document.addEventListener("pointerdown", (e) => {
+        if (state.dlMenuOpen && !e.target.closest(".dl-wrap")) {
+          setDlMenuOpen(false);
+        }
       });
       btnResetZoom.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -1503,7 +1617,10 @@
         wakeHud();
       });
 
-      window.addEventListener("keydown", () => wakeHud());
+      window.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && state.dlMenuOpen) setDlMenuOpen(false);
+        wakeHud();
+      });
 
       canvas.addEventListener(
         "wheel",

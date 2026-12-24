@@ -16,7 +16,7 @@ Halaman web interaktif berlatar gelap yang menampilkan buket bunga *thumbelina* 
 - **Kelopak/huruf jatuh sangat pelan** dari bagian atas buket.
 - **Jejak huruf berkilau** sesuai warna kelopak saat diusap atau diketuk.
 - **Zoom & geser halus** (*pinch-to-zoom* di HP, *scroll*/*double-click* di laptop).
-- **Ikon kontrol otomatis memudar** setelah 3,2 detik layar didiamkan (musik, ulangi mekar, simpan wallpaper 2K `1440×2560` PNG polos).
+- **Ikon kontrol otomatis memudar** setelah 3,2 detik layar didiamkan (musik, ulangi mekar, simpan wallpaper 2K: pilihan **HP `1440×2560`** atau **Desktop `2560×1440`** PNG polos).
 
 ## Cara Menjalankan
 1. **Lokal cepat:** klik dua kali `index.html` di browser (atau jalankan server lokal `py -m http.server 8000` lalu buka `http://localhost:8000` agar fitur *audio-reactive glow* aktif penuh).
