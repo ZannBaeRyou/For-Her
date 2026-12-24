@@ -396,10 +396,6 @@
         breezeX: 0,
         muted: false,
         beatEnergy: 0,
-        gyroTargetX: 0,
-        gyroTargetY: 0,
-        gyroX: 0,
-        gyroY: 0,
         pointers: new Map(),
         isDragging: false,
         dragMoved: false,
@@ -698,37 +694,6 @@
       });
 
       // -----------------------------
-      // Gyroscope Parallax
-      // -----------------------------
-      function enableGyro() {
-        const attach = () => {
-          window.addEventListener(
-            "deviceorientation",
-            (e) => {
-              if (e.gamma === null || e.beta === null) return;
-              state.gyroTargetX = clamp(e.gamma / 24, -1, 1);
-              state.gyroTargetY = clamp((e.beta - 45) / 26, -1, 1);
-            },
-            { passive: true }
-          );
-        };
-        try {
-          if (
-            typeof DeviceOrientationEvent !== "undefined" &&
-            typeof DeviceOrientationEvent.requestPermission === "function"
-          ) {
-            DeviceOrientationEvent.requestPermission()
-              .then((res) => {
-                if (res === "granted") attach();
-              })
-              .catch(() => {});
-          } else if (typeof DeviceOrientationEvent !== "undefined") {
-            attach();
-          }
-        } catch (_) {}
-      }
-
-      // -----------------------------
       // Progressive Mosaic Cache
       // -----------------------------
       function resetMosaicCache() {
@@ -936,7 +901,6 @@
             isLetter: rand() < 0.55,
             phase: rand() * Math.PI * 2,
             alpha: 0.24 + rand() * 0.36,
-            depth: 0.6 + rand() * 1.2,
             color: `rgb(${c[0]},${c[1]},${c[2]})`
           });
         }
@@ -947,8 +911,8 @@
       // -----------------------------
       function sampleColorAtScreen(sx, sy) {
         if (!imgPixels || !imgLoaded) return { rgb: [198, 96, 128], onFlower: false };
-        const wx = (sx - viewW * 0.5 - state.panX - state.gyroX * -12) / state.zoom + viewW * 0.5;
-        const wy = (sy - viewH * 0.5 - state.panY - state.gyroY * -8) / state.zoom + viewH * 0.5;
+        const wx = (sx - viewW * 0.5 - state.panX) / state.zoom + viewW * 0.5;
+        const wy = (sy - viewH * 0.5 - state.panY) / state.zoom + viewH * 0.5;
         const nx = (wx - drawRect.x) / drawRect.w;
         const ny = (wy - drawRect.y) / drawRect.h;
         if (nx < 0 || nx >= 1 || ny < 0 || ny >= 1) {
@@ -1010,14 +974,12 @@
       function spawnFallingPetal() {
         if (!petalSources.length) return;
         const pt = petalSources[Math.floor(Math.random() * petalSources.length)];
-        const bShiftX = state.gyroX * -12;
-        const bShiftY = state.gyroY * -8;
         const wx = drawRect.x + pt.nx * drawRect.w;
         const wy = drawRect.y + pt.ny * drawRect.h;
 
         falling.push({
-          x: (wx - viewW * 0.5) * state.zoom + viewW * 0.5 + state.panX + bShiftX,
-          y: (wy - viewH * 0.5) * state.zoom + viewH * 0.5 + state.panY + bShiftY,
+          x: (wx - viewW * 0.5) * state.zoom + viewW * 0.5 + state.panX,
+          y: (wy - viewH * 0.5) * state.zoom + viewH * 0.5 + state.panY,
           vy: 19 + Math.random() * 17,
           driftAmp: 15 + Math.random() * 20,
           driftFreq: 0.65 + Math.random() * 0.65,
@@ -1208,7 +1170,6 @@
           state.nextPetalIn = 2.5;
           resetMosaicCache();
           startMusic();
-          enableGyro();
           spawnTrail(viewW * 0.5, viewH * 0.5, 16, true);
         });
       }
@@ -1248,8 +1209,6 @@
         state.moodAlpha = lerp(state.moodAlpha, targetMood.baseAlpha, mk);
 
         sampleBeatEnergy(dt, time);
-        state.gyroX += (state.gyroTargetX - state.gyroX) * Math.min(1, dt * 4.5);
-        state.gyroY += (state.gyroTargetY - state.gyroY) * Math.min(1, dt * 4.5);
 
         state.zoom += (state.targetZoom - state.zoom) * Math.min(1, dt * 8);
         state.panX += (state.targetPanX - state.panX) * Math.min(1, dt * 8);
@@ -1267,8 +1226,8 @@
         if (imgLoaded && state.started) {
           const beat = state.beatEnergy;
           const bloomFade = easeOutCubic(clamp(state.progress * 1.2, 0, 1));
-          const gx = drawRect.x + drawRect.w * 0.5 + state.gyroX * -8;
-          const gy = drawRect.y + drawRect.h * 0.44 + state.gyroY * -5;
+          const gx = drawRect.x + drawRect.w * 0.5;
+          const gy = drawRect.y + drawRect.h * 0.44;
           const gr = Math.max(drawRect.w, drawRect.h) * (0.76 + beat * 0.14);
           const aura = ctx.createRadialGradient(gx, gy, gr * 0.05, gx, gy, gr);
           aura.addColorStop(
@@ -1284,11 +1243,8 @@
           ctx.fillRect(0, 0, viewW, viewH);
         }
 
-        const bShiftX = state.gyroX * -12;
-        const bShiftY = state.gyroY * -8;
-
         ctx.save();
-        ctx.translate(viewW * 0.5 + state.panX + bShiftX, viewH * 0.5 + state.panY + bShiftY);
+        ctx.translate(viewW * 0.5 + state.panX, viewH * 0.5 + state.panY);
         ctx.scale(state.zoom, state.zoom);
         ctx.translate(-viewW * 0.5, -viewH * 0.5);
 
@@ -1358,7 +1314,7 @@
               wakeHud();
             }
           } else {
-            const swayAngle = Math.sin(time * 0.85) * 0.008 + state.breezeX * 0.00065 + state.gyroX * 0.012;
+            const swayAngle = Math.sin(time * 0.85) * 0.008 + state.breezeX * 0.00065;
             const cx = drawRect.x + drawRect.w * 0.5;
             const cy = drawRect.y + drawRect.h * 0.96;
             ctx.save();
@@ -1404,8 +1360,8 @@
             }
             if (sp.x < -0.05) sp.x = 1.04;
             if (sp.x > 1.05) sp.x = -0.04;
-            const px = sp.x * viewW + state.gyroX * 22 * sp.depth;
-            const py = sp.y * viewH + state.gyroY * 14 * sp.depth;
+            const px = sp.x * viewW;
+            const py = sp.y * viewH;
             const a = clamp(
               sp.alpha * beatBoost * (0.2 + 0.8 * easeOutCubic(state.progress)) * (0.68 + 0.32 * Math.sin(time * 2.0 + sp.phase)),
               0,
